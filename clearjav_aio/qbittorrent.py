@@ -11,10 +11,15 @@ class QbitError(Exception):
     """qBittorrent refused or could not be reached."""
 
 
+def _ok(answer: requests.Response) -> bool:
+    """Any 2xx answer: newer qBittorrent versions answer 204 with no text where older ones answered 200 "Ok."."""
+    return 200 <= answer.status_code < 300
+
+
 def _login(http: requests.Session, base: str, user: str, password: str) -> None:
     if user or password:
         login = http.post(f"{base}/api/v2/auth/login", data={"username": user, "password": password}, timeout=15)
-        if login.status_code != 200 or login.text.strip() != "Ok.":
+        if not _ok(login) or login.text.strip() not in ("Ok.", ""):
             raise QbitError("qBittorrent refused the login (check user and password, or the Web UI's IP ban)")
 
 
@@ -30,7 +35,7 @@ def version(url: str, user: str, password: str) -> str:
             raise QbitError(f"qBittorrent's Web UI can't be reached at {base} ({type(exc).__name__})") from exc
     if answer.status_code == 403:
         raise QbitError("qBittorrent wants a login: fill in the user name and password")
-    if answer.status_code != 200:
+    if not _ok(answer):
         raise QbitError(f"qBittorrent answered HTTP {answer.status_code}")
     return answer.text.strip()
 
@@ -53,5 +58,5 @@ def add(url: str, user: str, password: str, torrent: bytes, save_path: Path, cat
             raise QbitError(f"qBittorrent's Web UI can't be reached at {base} ({type(exc).__name__})") from exc
         if answer.status_code == 403:
             raise QbitError("qBittorrent wants a login: set qbittorrent_user and the password (clearjav-aio qbittorrent)")
-        if answer.status_code != 200 or answer.text.strip().lower().startswith("fails"):
+        if not _ok(answer) or answer.text.strip().lower().startswith("fails"):
             raise QbitError(f"qBittorrent did not add the torrent (HTTP {answer.status_code}: {answer.text.strip()[:100]})")
