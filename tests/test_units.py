@@ -13,7 +13,7 @@ from pathlib import Path
 
 import requests
 
-from clearjav_aio import api, config, contact_sheet, dmm_api, logs, media as media_module, naming, pipeline, r18, tools
+from clearjav_aio import api, config, contact_sheet, dmm_api, logs, media as media_module, naming, pipeline, qbittorrent, r18, tools
 from clearjav_aio import torrent as torrent_module
 from clearjav_aio.contact_sheet import rows_for
 from clearjav_aio.media import REMUX, WEB_DL, Media
@@ -1244,6 +1244,44 @@ class RedactTest(unittest.TestCase):
             self.assertNotIn(secret, text)
         kept = "https://r18.dev/videos/vod/movies/detail/-/id=abc00123/"
         self.assertEqual(logs.redact(kept), kept)
+
+
+class QbittorrentTest(unittest.TestCase):
+    """The Web UI's answers, old style (200 "Ok.") and new style (204, no text)."""
+
+    @staticmethod
+    def answer(status, text=""):
+        response = requests.Response()
+        response.status_code = status
+        response._content = text.encode()
+        return response
+
+    def run_qbit(self, login, added=None):
+        posts = [login] + ([added] if added is not None else [])
+        with mock.patch.object(requests.Session, "post", side_effect=posts) as post, \
+                mock.patch.object(requests.Session, "get", return_value=self.answer(200, "v5.0.0")):
+            if added is None:
+                return qbittorrent.version("http://127.0.0.1:8080", "user", "pass"), post
+            qbittorrent.add("http://127.0.0.1:8080", "user", "pass", b"d4:infod4:name1:aee", Path("/videos/ABC-123"))
+            return None, post
+
+    def test_login_old_and_new_style(self):
+        for login in (self.answer(200, "Ok."), self.answer(204)):
+            self.assertEqual(self.run_qbit(login)[0], "v5.0.0")
+            _, post = self.run_qbit(login, added=self.answer(200, "Ok."))
+            self.assertEqual(post.call_args.kwargs["data"]["savepath"], str(Path("/videos/ABC-123")))
+            self.run_qbit(login, added=self.answer(202))
+
+    def test_refused_login(self):
+        for login in (self.answer(200, "Fails."), self.answer(401, "Fails."), self.answer(403, "Forbidden")):
+            with self.assertRaisesRegex(qbittorrent.QbitError, "refused the login"):
+                self.run_qbit(login)
+
+    def test_torrent_not_added(self):
+        with self.assertRaisesRegex(qbittorrent.QbitError, "did not add"):
+            self.run_qbit(self.answer(204), added=self.answer(200, "Fails."))
+        with self.assertRaisesRegex(qbittorrent.QbitError, "did not add"):
+            self.run_qbit(self.answer(204), added=self.answer(415, "Torrent file is not valid"))
 
 
 if __name__ == "__main__":
